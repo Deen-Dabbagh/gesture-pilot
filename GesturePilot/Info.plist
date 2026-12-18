@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.deendabbagh.gesturepilot.prototype</string>
+<key>CFBundleName</key><string>Gesture Pilot</string>
+<key>CFBundleExecutable</key><string>GesturePilot</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>NSCameraUsageDescription</key><string>Track your eyes and hand locally for pointing, pinching and scrolling.</string>
+<key>NSMicrophoneUsageDescription</key><string>Recognize a three-second voice command locally with Whisper.</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

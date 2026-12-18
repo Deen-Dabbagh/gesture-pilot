@@ -1,0 +1,12 @@
+.venv/
+*.app/
+__pycache__/
+.DS_Store
+.claude-tracker.json
+/Mac Gesture Control Possibility.md
+.env
+.env.*
+*.wav
+*.aiff
+*.mov
+*.mp4
