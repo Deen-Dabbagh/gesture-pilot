@@ -10,7 +10,9 @@ struct GazeModel {
  std::array<Unit,12> hidden{};
  std::vector<Sample> train,check;
  bool enabled=false;
- static constexpr double duration=10;
+ static constexpr double duration=10,settling=1,responseDelay=.15;
+ static constexpr int passes=2,segments=600;
+ static constexpr double totalTime=settling+passes*duration+responseDelay;
  static GPPoint path(double seconds){
    double a=6.283185307*seconds/duration;
    return {.5+.38*std::sin(a),.5+.32*std::sin(2*a)};
@@ -18,8 +20,8 @@ struct GazeModel {
  void observe(double elapsed,GPPoint input){
    // Skip the initial settling period and leave a gap between passes.
    // One second at center plus an estimated 150 ms pursuit delay.
-   double t=elapsed-1.15;
-   if(t<0||t>=2*duration)return;
+   double t=elapsed-(settling+responseDelay);
+   if(t<0||t>=passes*duration)return;
    double phase=std::fmod(t,duration);
    if(phase<.25||phase>duration-.25)return;
    (t<duration?train:check).push_back({input,path(phase)});

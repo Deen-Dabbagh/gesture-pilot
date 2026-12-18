@@ -46,8 +46,11 @@ after calibration. Toggle Aim with eyes off to return to hand aiming.
 For hybrid control, turn on Fine-tune with hand. Look at the target,
 then raise your hand with thumb and index apart. Adjust the animated hand
 with your finger and pinch to click. Lower your hand out of view to re-aim.
-Keep the same posture and recalibrate after moving. Calibration is held
-in memory only. Poor lighting and glasses can affect pupil estimates.
+Keep the same posture and recalibrate after moving. The latest successful calibration
+is saved in ~/Library/Application Support/Gesture Pilot/eye-calibration.plist.
+It loads on startup for the same camera, primary display and screen size.
+Choose Full-screen eye practice or Aim with eyes. Forget saved gaze removes
+the profile. Poor lighting and glasses can affect pupil estimates.
 
 Press Speak and allow microphone access. Say one English command within
 three seconds. Try "scroll down" and check the scroll counter. Other commands

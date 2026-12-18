@@ -8,6 +8,13 @@ static void testTracking(){
  for(int i=0;i<9;i++)base.samples[i]=Gaze::target(i);
  assert(base.fit());
  GazeModel model,perfect,missing;
+ // Check linear interpolation against the observation path at 4K.
+ for(int i=0;i<GazeModel::segments;i++){
+   double dt=GazeModel::duration/GazeModel::segments;
+   auto a=GazeModel::path(i*dt),b=GazeModel::path((i+1)*dt);
+   auto t=GazeModel::path((i+.5)*dt);
+   assert(std::hypot(((a.x+b.x)/2-t.x)*3840,((a.y+b.y)/2-t.y)*2160)<.1);
+ }
  missing.observe(0,{});
  missing.observe(23,{});
  assert(missing.train.empty()&&missing.check.empty()&&!missing.fit(base));
@@ -92,7 +99,45 @@ static void testPinchAnchor(){
  }
  puts("Pinch edge anchors, fingertip occlusion, palm drag and release passed");
 }
+static void testGazeFilter(){
+ for(int fps:{15,30,60}){
+   GazeFilter f;
+   std::mt19937 rng(47);
+   std::normal_distribution<double> noise(0,.035);
+   double oldError=0,newError=0;
+   GPPoint old{.5,.5};
+   auto error=[](GPPoint p){return std::hypot(p.x-.5,p.y-.5);};
+   f.update(old,0);
+   for(int i=1;i<=fps*30;i++){
+     GPPoint p{.5+noise(rng),.5+noise(rng)};
+     old.x+=.2*(p.x-old.x);old.y+=.2*(p.y-old.y);
+     auto out=f.update(p,double(i)/fps);
+     oldError+=error(old);newError+=error(out);
+   }
+   assert(newError<oldError);
+   printf("%d fps mean fixation error %.5f -> %.5f\n",fps,oldError/(fps*30),newError/(fps*30));
+   f={};f.update({.5,.5},0);
+   assert(error(f.update({1,0},1./fps))==0);
+   assert(error(f.update({.5,.5},2./fps))==0);
+   for(int i=3;i<fps*2;i++){
+     auto p=f.update({.85,.25},double(i)/fps);
+     if(std::hypot(p.x-.85,p.y-.25)<.04){
+       assert(double(i-2)/fps<=.30);
+       printf("Shift settled after %.0f ms\n",1000.*(i-2)/fps);
+       break;
+     }
+   }
+   assert(std::hypot(f.shown.x-.85,f.shown.y-.25)<.04);
+ }
+ GazeFilter blink;
+ blink.update({.4,.6},1);
+ assert(blink.recentFixation(1.2));
+ assert(blink.update({1,0},1.2).x==.4);
+ assert(!blink.recentFixation(1.5));
+ assert(blink.update({.1,.8},1.5).x==.1);
+}
 int main(){
+ testGazeFilter();
  testPinchAnchor();
  testIndexTracking();
  auto edge=previewPoint({0,0},16./9,296,222,true);
@@ -107,7 +152,7 @@ int main(){
    auto point=Accuracy::targets[i];
    for(int j=0;j<9;j++)assert(std::hypot(point.x-Gaze::target(j).x,point.y-Gaze::target(j).y)>.05);
    if(i==2){point.x+=30./1440;point.y+=40./900;}
-   for(int j=0;j<=i;j++)check.sample(point,1440,900);
+   for(int j=0;j<=i;j++)check.sample(point,1440,900,j/30.);
    check.finish();
  }
  assert(std::abs(check.mean()-10)<1e-7&&std::abs(check.worst-50)<1e-7&&check.inside==4);

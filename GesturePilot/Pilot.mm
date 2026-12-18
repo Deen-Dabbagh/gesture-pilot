@@ -4,6 +4,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
 #include "Tracking.hpp"
+#include "CalibrationStore.hpp"
 #include "Overlay.hpp"
 #include "HandCursor.hpp"
 #include <atomic>
@@ -44,15 +45,20 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  AVCaptureVideoPreviewLayer *preview;
  TrackingOverlay *overlay;
  NSTextField *diagnostics;
+ NSURL *profileFile;
+ NSString *cameraID,*calibrationSetup;
+ NSButton *forget,*testGaze;
+ BOOL previousAim,hasProfile;
  GazeModel model;HybridAim hybrid;double pursuitStart;
  NSButton *fine,*talk,*useEyes,*calibrate;
  NSTextField *voiceText,*eyeText,*hint;
  AVAudioRecorder *recorder;
+ NSWindow *practice;NSButton *practiceButton,*leavePractice;NSTextField *practiceInfo;
  NSWindow *panel;CALayer *marker,*eyeDot;
  VNDetectFaceLandmarksRequest *face;
- std::atomic_bool scanEyes;
+ std::atomic_bool scanEyes,calibrating;
  HeadMotion motion;Gaze gaze;GPPoint look;PoseGate poses;
- int indexTarget;double lastEye;
+ GazeFilter eyeFilter;int indexTarget;double lastEye;
  TargetCapture capture;
  BOOL showingResult,validating;Accuracy accuracy;
  CAShapeLayer *ring;
@@ -66,6 +72,7 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
 }
 @end
 @implementation Pilot
+#include "EyePractice.inc"
 #include "PilotExtras.inc"
 -(void)windowDidResize:(NSNotification*)note{[self layoutTracking];}
 -(void)layoutTracking{
@@ -74,8 +81,16 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  NSSize old=board.bounds.size;
  [CATransaction begin];[CATransaction setDisableActions:YES];
  cam.frame=NSMakeRect(24,340,w,h);
- overlay.frame=cam.frame;preview.frame=cam.bounds;overlay.needsDisplay=YES;
  board.frame=NSMakeRect(44+w,340,size.width-w-68,h);
+ if(practice){
+   size=practice.contentView.bounds.size;
+   board.frame=practice.contentView.bounds;h=size.height;
+   CGFloat width=floor(std::min(300.,std::min(size.width*.19,size.height*.32)));
+   cam.frame=NSMakeRect(size.width-width-20,20,width,round(width*9/16));
+   practiceInfo.frame=NSMakeRect(24,h-54,size.width-200,25);
+   leavePractice.frame=NSMakeRect(size.width-164,h-60,144,34);
+ }
+ overlay.frame=cam.frame;preview.frame=cam.bounds;overlay.needsDisplay=YES;
  if(tracker.ready)[handCursor showAt:CGPointMake(tracker.cursor.x*board.bounds.size.width,(1-tracker.cursor.y)*h) size:board.bounds.size tracker:tracker];
  for(CALayer *item in @[goal,eyeDot]){
    CGPoint p=item.position;
@@ -83,6 +98,7 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  }
  goal.position=CGPointMake(std::clamp(goal.position.x,32.,board.bounds.size.width-32.),
                            std::clamp(goal.position.y,32.,h-32.));
+ [self keepGoalVisible];
  [CATransaction commit];
 }
 -(void)applicationDidFinishLaunching:(NSNotification*)note{
@@ -127,7 +143,13 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  mode=[NSButton buttonWithTitle:@"Enable Mac control" target:self action:@selector(toggleMode:)];
  pause.frame=NSMakeRect(20,30,130,36);mode.frame=NSMakeRect(160,30,210,36);
  mode.enabled=NO;[v addSubview:pause];[v addSubview:mode];
- label(v,@"Hit 3 targets to unlock Mac control.",390,36,410,14);
+ label(v,@"3 hits unlock Mac control",386,36,210,14);
+ practiceButton=[NSButton buttonWithTitle:@"Full-screen eye practice" target:self action:@selector(startEyePractice:)];
+ practiceButton.frame=NSMakeRect(585,30,215,36);practiceButton.enabled=NO;[v addSubview:practiceButton];
+ testGaze=[NSButton buttonWithTitle:@"Test gaze accuracy" target:self action:@selector(calibrate:)];
+ testGaze.frame=NSMakeRect(380,68,200,30);testGaze.enabled=NO;[v addSubview:testGaze];
+ forget=[NSButton buttonWithTitle:@"Forget saved gaze" target:self action:@selector(forgetCalibration:)];
+ forget.frame=NSMakeRect(585,68,215,30);forget.enabled=NO;[v addSubview:forget];
  for(NSView *view in v.subviews)
    if(view.frame.origin.y>=570)view.autoresizingMask=NSViewMinYMargin;
  win.contentMinSize=NSMakeSize(820,686);
@@ -138,6 +160,10 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  [win center];[win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
  worker=dispatch_queue_create("pilot.camera",DISPATCH_QUEUE_SERIAL);
  [NSTimer scheduledTimerWithTimeInterval:.04 repeats:YES block:^(NSTimer *timer){
+   self->forget.enabled=self->profileFile&&!self->live&&!self->panel&&!self->practice&&self->hasProfile;
+   self->practiceButton.enabled=self->gaze.ready&&!self->live&&!self->paused&&!self->panel&&!self->practice;
+   self->testGaze.enabled=self->practiceButton.enabled;
+   if(self->practice)[self updatePractice];
    if(self->panel){
      [self calibrationTick];
      return;
@@ -163,7 +189,7 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  overlay.hidden=!sender.state;[self clearLines];
 }
 -(void)changeAim:(id)sender{
- [self clearTracking];lastEye=0;eyeDot.hidden=YES;scanEyes.store(useEyes.state!=0);
+ [self clearTracking];eyeFilter={};lastEye=0;eyeDot.hidden=YES;scanEyes.store(useEyes.state!=0);
  fine.enabled=useEyes.state!=0;
  eyeText.stringValue=fine.enabled&&fine.state?@"Look, raise hand, then adjust":useEyes.state?@"Yellow dot follows your eyes":@"Hand aiming  •  Gaze off";
 }
@@ -185,6 +211,16 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
    preview.connection.videoMirrored=YES;
  }
  face=[VNDetectFaceLandmarksRequest new];request=[VNDetectHumanHandPoseRequest new];request.maximumHandCount=1;
+ cameraID=d.uniqueID;
+ NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+ profileFile=[support URLByAppendingPathComponent:@"Gesture Pilot/eye-calibration.plist"];
+ hasProfile=profileFile&&[NSFileManager.defaultManager fileExistsAtPath:profileFile.path];
+ if(hasProfile){
+   if([self restoreCalibration]){
+     useEyes.enabled=YES;
+     eyeText.stringValue=@"Saved gaze ready • Aim or practice";
+   }else eyeText.stringValue=@"Saved gaze unavailable • Recalibrate";
+ }
  [out setSampleBufferDelegate:self queue:worker];
  status.stringValue=@"Starting camera…";
  dispatch_async(worker,^{[self->session startRunning];});
@@ -194,8 +230,11 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  double stamp=CACurrentMediaTime();
  VNImageRequestHandler *handler=[[VNImageRequestHandler alloc]initWithCMSampleBuffer:sample options:@{}];
  NSError *err=nil;
+ bool faceOnly=calibrating.load();
  bool eyes=scanEyes.load();
- BOOL ok=[handler performRequests:eyes?@[request,face]:@[request] error:&err];
+ if(faceOnly&&!eyes)return;
+ NSArray *requests=faceOnly?@[face]:eyes?@[request,face]:@[request];
+ BOOL ok=[handler performRequests:requests error:&err];
  GPPoint left,right;
  VNFaceObservation *obs=eyes&&ok?face.results.firstObject:nil;
  VNFaceLandmarks2D *land=obs.landmarks;
@@ -203,6 +242,13 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  bool hasPose=obs.yaw&&obs.pitch&&std::isfinite(angles.x)&&std::isfinite(angles.y);
  bool eyesValid=eyeOffset(land.leftEye,land.leftPupil,left)&&eyeOffset(land.rightEye,land.rightPupil,right);
  GPPoint eyesPoint{(left.x+right.x)/2,(left.y+right.y)/2};
+ if(faceOnly){
+   dispatch_async(dispatch_get_main_queue(),^{
+     if(self->panel&&CACurrentMediaTime()-stamp<=.4)
+       [self eyeSample:eyesPoint angles:angles hasPose:hasPose valid:eyesValid time:stamp];
+   });
+   return;
+ }
  VNHumanHandPoseObservation *h=ok?request.results.firstObject:nil;
  #define JOINT(n) [h recognizedPointForJointName:VNHumanHandPoseObservationJointName##n error:nullptr]
  VNRecognizedPoint *i=JOINT(IndexTip),*t=JOINT(ThumbTip),*a=JOINT(IndexMCP),*b=JOINT(LittleMCP);
@@ -265,6 +311,12 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
       }else self->status.stringValue=err.localizedDescription?:@"Show one hand with thumb and index finger apart.";
       return;
     }
+    if(gazeMode&&!self->fine.state&&!self->tracker.ready){
+      // The open-hand gate arms clicks, not gaze movement.
+      if(pose==Pose::none)self->tracker.feed(tip,gap,two,stamp,&self->look);
+      [self handle:GPEvent{GPMove,self->look}];
+      return;
+    }
     if(pose!=Pose::none&&!self->tracker.held){
       self->tracker.closed=0;
       if(middle&&fired&&self->tracker.ready){
@@ -294,6 +346,7 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
    hits++;hit=NO;mode.enabled=hits>=3;
    goal.position=CGPointMake((60+(hits*213)%336)*board.bounds.size.width/456.,(42+(hits*83)%138)*board.bounds.size.height/222.);
  }
+ if(e.action==GPUp)[self keepGoalVisible];
  if(e.action==GPScroll)travel+=e.dy;
  score.stringValue=live?@"MAC CONTROL   •   Hold Esc to stop":[NSString stringWithFormat:@"Practice   •   %d hits    /    Scroll %d",hits,travel];
  status.stringValue=!tracker.ready?@"Open thumb and index finger to start.":tracker.dragging?@"Dragging   •   Release to drop":tracker.held?@"Pinch held   •   Release to drop":tracker.scrolling?@"Scrolling":@"Tracking   •   Pinch to click";
@@ -310,13 +363,15 @@ static CALayer *circle(NSView *v,int radius,NSColor *color){
  guide={};hybrid={};hit=NO;GPEvent e=tracker.reset();if(e.action==GPUp)[self handle:e];handCursor.hidden=YES;
 }
 -(void)togglePause:(id)sender{
- [self clearLines];[self clearTracking];eyeDot.hidden=YES;lastEye=0;poses={};live=NO;paused=!paused;armedAt=CACurrentMediaTime();
+ [self endEyePractice:nil];
+ [self clearLines];[self clearTracking];eyeDot.hidden=YES;eyeFilter={};lastEye=0;poses={};live=NO;paused=!paused;armedAt=CACurrentMediaTime();
  calibrate.enabled=!paused;useEyes.enabled=!paused&&gaze.ready;fine.enabled=useEyes.enabled&&useEyes.state;
  pause.title=paused?@"Resume":@"Pause";mode.title=@"Enable Mac control";mode.enabled=!paused&&hits>=3;
  status.stringValue=paused?@"Paused   •   Camera preview remains on. Close the window to quit.":@"Practice resumed";
  score.stringValue=@"Practice";
 }
 -(void)toggleMode:(id)sender{
+ if(practice)return;
  if(!live&&!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES})){
    status.stringValue=@"Allow Accessibility for Gesture Pilot, then try again. Restart if needed.";return;
  }

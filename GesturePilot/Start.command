@@ -11,6 +11,8 @@ trap 'rm -rf "$tmp"' EXIT
 echo "Checking gesture recognition…"
 xcrun clang++ -std=c++17 tests.cpp -o "$tmp/check"
 "$tmp/check"
+xcrun clang++ -std=c++17 -fobjc-arc CalibrationStoreTests.mm -framework Foundation -o "$tmp/store-check"
+"$tmp/store-check"
 app="$PWD/Gesture Pilot.app"
 # Resolve the private key through Keychain. Never silently downgrade a signed build.
 identities="$(security find-identity -v -p codesigning |
@@ -33,7 +35,7 @@ verify_app() {
 }
 rebuild=false
 if ! verify_app "$app" 2>/dev/null; then rebuild=true; fi
-for source in PilotExtras.inc HandCursor.hpp Overlay.hpp Tracking.hpp Controls.hpp Pilot.mm Gesture.hpp Info.plist; do
+for source in CalibrationStore.hpp EyePractice.inc PilotExtras.inc HandCursor.hpp Overlay.hpp Tracking.hpp Controls.hpp Pilot.mm Gesture.hpp Info.plist; do
   if [[ "$source" -nt "$app/Contents/MacOS/GesturePilot" ]]; then rebuild=true; fi
 done
 if [[ "$rebuild" == true ]]; then

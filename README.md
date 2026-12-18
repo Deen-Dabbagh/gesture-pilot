@@ -43,7 +43,13 @@ Select **Calibrate gaze**, look at the nine stationary dots, then follow the yel
 
 In one early Mac test, the mean error was **685.8 screen points** and the worst target averaged **1,075.8 points**. None of the five targets averaged within 22 points. These results describe one session on one Mac. Passing calibration alone does not establish pointing accuracy.
 
-The first moving pass trains a small neural network on this session’s calibrated pupil coordinates. The second pass checks its predictions. The app keeps the linear model unless the network reduces mean normalized error by more than 5% with adequate coverage and limits the mean error increase on the nine stationary dots to less than 0.02 in normalized coordinates. The session stays in memory. No model download is needed.
+The first moving pass trains a small neural network on this session’s calibrated pupil coordinates. The second pass checks its predictions. The app keeps the linear model unless the network reduces mean normalized error by more than 5% with adequate coverage and limits the mean error increase on the nine stationary dots to less than 0.02 in normalized coordinates. No model download is needed.
+
+**Calibration saves automatically** when both moving passes finish successfully. On later launches, use **Full-screen eye practice** or **Aim with eyes** with the same camera, primary display and screen size. Eye aiming starts off. Choose **Test gaze accuracy** to check the loaded calibration without replacing it. Leave **Fine-tune with hand** off for continuous gaze following. Recalibrate if your posture or camera position changes.
+
+The latest successful calibration replaces the previous one. The local profile contains fitted coefficients and setup identifiers. Camera frames and training trajectories stay out of the file. Select **Forget saved gaze** to delete it.
+
+Choose **Start practice** after calibration to use the entire primary display. The bottom-right camera preview fades when you point over it. **Exit practice** returns to the controls. Use **Full-screen eye practice** to return without recalibrating. Escape exits and pauses tracking.
 
 For hybrid pointing, select **Aim with eyes** and **Fine-tune with hand**. Look at your target with your hand out of frame. Raise your hand with thumb and index apart to lock the starting point. Move your finger to adjust the animated hand, then pinch. The yellow dot still shows gaze. Lower your hand out of frame to choose a new starting point.
 

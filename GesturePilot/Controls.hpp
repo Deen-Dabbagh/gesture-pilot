@@ -114,20 +114,50 @@ struct TargetCapture {
  GPPoint average()const{return {sum.x/count,sum.y/count};}
 };
 
+// Filter screen-space gaze independently of hand tracking. Reject isolated
+// spikes and increase responsiveness only for sustained directional motion.
+struct GazeFilter {
+ GPPoint older{},recent{},value{},shown{};
+ double last=0;
+ bool ready=false;
+ bool recentFixation(double now)const{return ready&&now>=last&&now-last<=.24;}
+ GPPoint update(GPPoint sample,double now){
+   double dt=now-last;
+   if(!recentFixation(now)||dt<=0){
+     ready=true;last=now;
+     return shown=value=older=recent=sample;
+   }
+   last=now;
+   auto median=[](double a,double b,double c){
+     return std::clamp(c,std::min(a,b),std::max(a,b));
+   };
+   GPPoint target{median(older.x,recent.x,sample.x),median(older.y,recent.y,sample.y)};
+   double dx=target.x-value.x,dy=target.y-value.y;
+   double distance=std::hypot(dx,dy);
+   auto along=[&](GPPoint p){
+     return ((p.x-value.x)*dx+(p.y-value.y)*dy)/std::max(distance,1e-9);
+   };
+   double sustained=std::min({along(older),along(recent),along(sample)});
+   double speed=std::clamp((sustained-.025)/.105,0.,1.);
+   double gain=1-std::exp(-std::min(dt,.045)*2.4-std::min(dt,.067)*29*speed);
+   older=recent;recent=sample;
+   value.x+=gain*dx;value.y+=gain*dy;
+   if(std::hypot(value.x-shown.x,value.y-shown.y)>.0025)shown=value;
+   return shown;
+ }
+};
+
 // Independent locations. Never feed these observations back into Gaze::fit.
 struct Accuracy {
  static constexpr GPPoint targets[]={{.28,.28},{.74,.65},{.31,.76},{.69,.22},{.52,.61}};
  static constexpr int total=5;
  double distance=0,worst=0,localSum=0;
  int frames=0,inside=0,completed=0;
- GPPoint filtered{};
- void sample(GPPoint prediction,double width,double height){
+ GazeFilter filter;
+ void sample(GPPoint prediction,double width,double height,double now){
    if(completed>=total)return;
-   if(!frames)filtered=prediction;
-   else {
-     filtered.x+=.2*(prediction.x-filtered.x);
-     filtered.y+=.2*(prediction.y-filtered.y);
-   }
+   if(!frames)filter={};
+   auto filtered=filter.update(prediction,now);
    auto t=targets[completed];
    double d=std::hypot((filtered.x-t.x)*width,(filtered.y-t.y)*height);
    localSum+=d;frames++;
