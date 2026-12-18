@@ -1,5 +1,7 @@
 # Gesture Pilot
 
+![Five hand gestures from the Gesture Pilot simulator — move, pinch to click, drag, scroll and pause](docs/gestures.png)
+
 Control a Mac with hand gestures, experimental webcam gaze tracking and short offline voice commands. Gesture Pilot uses Apple Vision for hand and face landmarks and optional MLX Whisper for English speech recognition.
 
 **Start in practice mode.** Gaze estimates can miss by hundreds of screen points. Keep Mac control off while testing gaze. For reliable pointing, leave “Aim with eyes” unchecked.
@@ -29,7 +31,7 @@ Hit three teal targets to unlock Mac control. Enabling it requires Accessibility
 
 Select **Calibrate gaze**, follow the nine yellow dots, then choose **Test accuracy**. Keep your head still and look at five blue targets. The app measures the smoothed gaze position against these separate targets without using them to fit the calibration.
 
-In one early Mac test, the mean error was **685.8 screen points** and the worst target averaged **1,075.8 points**. None of the five targets averaged within 22 points. This is one session, not a benchmark across devices. Passing calibration alone does not establish pointing accuracy.
+In one early Mac test, the mean error was **685.8 screen points** and the worst target averaged **1,075.8 points**. None of the five targets averaged within 22 points. These results describe one session on one Mac. Passing calibration alone does not establish pointing accuracy.
 
 Our first priorities are improving pupil localization, compensating for head motion and reducing tracking jitter. See [Controls.hpp](GesturePilot/Controls.hpp) for calibration and scoring, [Pilot.mm](GesturePilot/Pilot.mm) for camera processing, and [PilotExtras.inc](GesturePilot/PilotExtras.inc) for the test flow.
 
