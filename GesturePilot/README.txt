@@ -7,14 +7,28 @@ video recording or uploads. Voice requires a separate local environment.
 From the repository root run
   bash GesturePilot/Start.command
 If the tools are missing, run xcode-select --install and retry after installation.
-The launcher runs the C++ checks and builds an ad hoc signed app in this folder.
+The launcher runs the C++ checks and signs the app in this folder with
+the single valid Apple Development identity in your login keychain.
+After switching from ad hoc signing, you may need to remove the old
+Accessibility entry and add this app once. Keep using the same identity.
+
+If several Apple Development identities exist, run
+security find-identity -v -p codesigning
+and select the 40-character fingerprint for the intended certificate.
+From the repository root, run
+GESTURE_PILOT_IDENTITY=FINGERPRINT bash GesturePilot/Start.command
+
+Without a certificate, explicitly opt into ad hoc signing only if needed.
+GESTURE_PILOT_IDENTITY=- bash GesturePilot/Start.command
+This can invalidate permissions on each rebuild. Use --build-only after
+the script name to verify the build without opening it.
 Open Gesture Pilot.app directly on subsequent runs. Keep it in the same place
 to reduce permission prompts. The app is a development build, not notarized.
 
 PRACTICE
 1. Allow Camera. Face the camera with one hand, index up, thumb out.
    Keep the whole hand visible, in even light. Point with your index finger.
-2. Move the white dot to teal. Bring your thumb to your still index finger
+2. Move the hand’s fingertip ring to teal. Bring your thumb to your still index finger
    for several frames until the dot turns orange. Release. Hit three targets.
 3. Maintain the pinch and move to test dragging. Raise index and middle
    fingers upright with the ring finger curled and thumb out. Move vertically
@@ -24,8 +38,14 @@ NEW CONTROLS
 Hold a spread palm for 0.75 seconds to pause. To right-click, keep your
 index raised and touch thumb to middle finger for about 0.3 seconds.
 Select Calibrate gaze in practice. Sit still and follow the nine yellow
-targets on the primary display. Esc cancels. The yellow dot shows gaze
+targets on the primary display, then follow two moving passes. The app
+trains a small local neural correction on the first pass and checks it
+on the second. It falls back to linear aiming if needed. Esc cancels.
+Select Test accuracy before trying live control. The yellow dot shows gaze
 after calibration. Toggle Aim with eyes off to return to hand aiming.
+For hybrid control, turn on Fine-tune with hand. Look at the target,
+then raise your hand with thumb and index apart. Adjust the animated hand
+with your finger and pinch to click. Lower your hand out of view to re-aim.
 Keep the same posture and recalibrate after moving. Calibration is held
 in memory only. Poor lighting and glasses can affect pupil estimates.
 

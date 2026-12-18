@@ -24,7 +24,7 @@
  [self restartCalibration];[panel makeKeyAndOrderFront:nil];
 }
 -(void)restartCalibration{
- validating=NO;[self clearTracking];gaze={};useEyes.state=NSControlStateValueOff;useEyes.enabled=NO;
+ validating=NO;[self clearLines];[self clearTracking];gaze={};motion={};model={};pursuitStart=0;fine.enabled=NO;useEyes.state=NSControlStateValueOff;useEyes.enabled=NO;
  eyeDot.hidden=YES;lastEye=0;indexTarget=0;showingResult=NO;
  primary.hidden=secondary.hidden=YES;marker.hidden=NO;
  scanEyes.store(true);[self nextTarget];
@@ -44,9 +44,11 @@
  capture=TargetCapture{CACurrentMediaTime()};
 }
 -(void)closeCalibration:(id)sender{
+ if(pursuitStart){pursuitStart=0;gaze={};model={};}
  if(!showingResult)eyeText.stringValue=validating?@"Accuracy test cancelled. Gaze calibrated.":@"Calibration cancelled. Select Calibrate gaze to retry.";
  [panel orderOut:nil];panel=nil;marker=nil;ring=nil;hint=nil;detail=nil;primary=nil;secondary=nil;
  scanEyes.store(gaze.ready);useEyes.enabled=gaze.ready;useEyes.state=gaze.ready?NSControlStateValueOn:NSControlStateValueOff;
+ fine.enabled=gaze.ready;
  armedAt=CACurrentMediaTime();lastEye=0;lastFrame=0;
  [win makeKeyAndOrderFront:nil];
 }
@@ -58,15 +60,24 @@
  scanEyes.store(true);[self nextTarget];
 }
 -(void)finishCalibration:(BOOL)complete{
+ if(complete&&!validating&&!pursuitStart&&motion.fit(gaze)){
+   pursuitStart=CACurrentMediaTime();
+   marker.backgroundColor=NSColor.systemYellowColor.CGColor;ring.strokeEnd=0;
+   hint.stringValue=@"Follow the moving dot with your eyes";
+   detail.stringValue=@"Two passes   •   Keep your head still   •   Esc to cancel";
+   return;
+ }
+ if(pursuitStart){model.fit(gaze);pursuitStart=0;}
  showingResult=YES;scanEyes.store(false);
- BOOL ok=complete&&(validating||gaze.fit());
+ BOOL ok=complete&&gaze.ready;
  NSSize s=panel.contentView.bounds.size;
  marker.hidden=YES;
  [hint setFrameOrigin:NSMakePoint(0,s.height/2+48)];
  [detail setFrameOrigin:NSMakePoint(0,s.height/2+10)];
  hint.stringValue=ok?@"✓   Calibration successful":@"Calibration failed";
  hint.textColor=ok?NSColor.systemGreenColor:NSColor.systemOrangeColor;
- detail.stringValue=ok?@"All nine targets captured. The yellow dot will follow your gaze in practice.":
+ detail.stringValue=ok?[NSString stringWithFormat:@"%@ gaze   •   Head correction %@   •   Test accuracy before use",
+   model.enabled?@"Neural":@"Linear",motion.enabled?@"on":@"off"]:
    complete?@"Gaze estimates varied too much. Keep your head still and follow each dot until it turns green.":
    [NSString stringWithFormat:@"Not enough eye samples at dot %d. Face the camera and try brighter, even lighting.",indexTarget+1];
  eyeText.stringValue=ok?@"Gaze ready  •  Yellow dot follows your eyes":@"Calibration failed. Select Calibrate gaze to retry.";
@@ -91,6 +102,18 @@
  }
  if(showingResult)return;
  double now=CACurrentMediaTime();
+ if(pursuitStart){
+   double elapsed=now-pursuitStart;
+   if(elapsed>=1.15+2*GazeModel::duration){[self finishCalibration:YES];return;}
+   auto t=GazeModel::path(std::max(0.,elapsed-1));
+   NSSize size=panel.contentView.bounds.size;
+   [CATransaction begin];[CATransaction setDisableActions:YES];
+   marker.position=CGPointMake(t.x*size.width,(1-t.y)*size.height);
+   ring.strokeEnd=elapsed/(1.15+2*GazeModel::duration);
+   [CATransaction commit];
+   detail.stringValue=elapsed<11?@"Pass 1 of 2   •   Learning   •   Esc to cancel":@"Pass 2 of 2   •   Checking accuracy   •   Esc to cancel";
+   return;
+ }
  if(capture.saved){
    if(now-capture.saved>=TargetCapture::feedback){
      if(++indexTarget==(validating?Accuracy::total:9))[self finishCalibration:YES];else [self nextTarget];
@@ -102,14 +125,23 @@
      @"Waiting for both eyes. Face the camera in even light.   •   Esc to cancel";
  }
 }
--(void)eyeSample:(GPPoint)p valid:(BOOL)ok time:(double)now{
+-(void)eyeSample:(GPPoint)p angles:(GPPoint)angles hasPose:(BOOL)hasPose valid:(BOOL)ok time:(double)now{
+ if(motion.enabled){
+   if(!hasPose)ok=NO;
+   else p=motion.correct(p,angles);
+ }
  if(panel){
-   if(showingResult||capture.saved)return;
+   if(pursuitStart){
+     if(ok)model.observe(now-pursuitStart,gaze.predict(p));
+     return;
+   }
+   if(showingResult||capture.saved||indexTarget>=9)return;
    int prior=capture.count;
    bool done=capture.feed(p,ok,now);
+   if(!validating&&hasPose&&capture.count>prior)motion.add(indexTarget,p,angles);
    if(validating&&capture.count>prior){
      NSSize size=panel.contentView.bounds.size;
-     accuracy.sample(gaze.predict(p),size.width,size.height);
+     accuracy.sample(model.predict(gaze.predict(p)),size.width,size.height);
    }
    ring.strokeEnd=capture.progress();
    if(done){
@@ -122,12 +154,12 @@
    return;
  }
  if(!gaze.ready||!useEyes.state||!ok){eyeDot.hidden=YES;lastEye=0;return;}
- GPPoint dest=gaze.predict(p);
+ GPPoint dest=model.predict(gaze.predict(p));
  if(!lastEye)look=dest;
  else{look.x+=.2*(dest.x-look.x);look.y+=.2*(dest.y-look.y);}
  lastEye=now;eyeDot.hidden=NO;
  [CATransaction begin];[CATransaction setDisableActions:YES];
- eyeDot.position=CGPointMake(look.x*456,(1-look.y)*222);[CATransaction commit];
+ eyeDot.position=CGPointMake(look.x*board.bounds.size.width,(1-look.y)*board.bounds.size.height);[CATransaction commit];
 }
 -(void)clickAt:(GPPoint)p right:(BOOL)right{
  if(!live||paused||panel||tracker.held)return;
@@ -158,8 +190,8 @@
    NSURL *app=[ws URLForApplicationWithBundleIdentifier:[cmd isEqual:@"open safari"]?@"com.apple.Safari":@"com.apple.finder"];
    if(app)[ws openApplicationAtURL:app configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
  }else if([cmd isEqual:@"click"]||[cmd isEqual:@"right click"]){
-   if(useEyes.state&&lastEye&&CACurrentMediaTime()-lastEye<.25)[self clickAt:look right:[cmd hasPrefix:@"right"]];
-   else if(!useEyes.state&&tracker.ready&&CACurrentMediaTime()-lastFrame<.25)[self clickAt:tracker.cursor right:[cmd hasPrefix:@"right"]];
+   if(useEyes.state&&lastEye&&CACurrentMediaTime()-lastEye<.25&&(!fine.state||tracker.ready))[self clickAt:(fine.state?tracker.cursor:look) right:[cmd hasPrefix:@"right"]];
+   else if(!useEyes.state&&tracker.ready&&tracker.lastReliable==lastFrame&&CACurrentMediaTime()-lastFrame<.25)[self clickAt:tracker.cursor right:[cmd hasPrefix:@"right"]];
    else voiceText.stringValue=@"No tracked pointer. Click ignored.";
  }
 }

@@ -47,6 +47,54 @@ struct Gaze {
  }
 };
 
+// Learn pose-induced pupil drift only within fixations. Between-target
+// differences include intentional eye motion and must not train this model.
+struct HeadMotion {
+ struct Fixation {
+   int n=0;
+   GPPoint pose{},eye{};
+ };
+ std::array<Fixation,9> dots{};
+ GPPoint center{},yaw{},pitch{};
+ double xx=0,xy=0,yy=0;
+ GPPoint xEye{},yEye{};
+ bool enabled=false;
+ void add(int i,GPPoint eye,GPPoint pose){
+   auto &d=dots[i];
+   double x=pose.x-d.pose.x,y=pose.y-d.pose.y;
+   ++d.n;
+   d.pose.x+=x/d.n;d.pose.y+=y/d.n;
+   d.eye.x+=(eye.x-d.eye.x)/d.n;d.eye.y+=(eye.y-d.eye.y)/d.n;
+   xx+=x*(pose.x-d.pose.x);xy+=x*(pose.y-d.pose.y);yy+=y*(pose.y-d.pose.y);
+   xEye.x+=x*(eye.x-d.eye.x);xEye.y+=x*(eye.y-d.eye.y);
+   yEye.x+=y*(eye.x-d.eye.x);yEye.y+=y*(eye.y-d.eye.y);
+ }
+ GPPoint correct(GPPoint eye,GPPoint pose)const{
+   if(!enabled)return eye;
+   double x=pose.x-center.x,y=pose.y-center.y;
+   auto shift=[&](double a,double b){return std::clamp(a*x+b*y,-.025,.025);};
+   return {eye.x-shift(yaw.x,pitch.x),eye.y-shift(yaw.y,pitch.y)};
+ }
+ bool fit(Gaze &g){
+   enabled=false;center={};
+   int count=0;
+   for(auto &d:dots){
+     if(d.n<8)return g.fit();
+     center.x+=d.pose.x/9;center.y+=d.pose.y/9;count+=d.n;
+   }
+   if(xx+yy<count*.0001)return g.fit();
+   // Ridge regularization limits gain on weakly observed axes.
+   double a=xx+.0001*count,b=yy+.0001*count,det=a*b-xy*xy;
+   yaw={(b*xEye.x-xy*yEye.x)/det,(b*xEye.y-xy*yEye.y)/det};
+   pitch={(a*yEye.x-xy*xEye.x)/det,(a*yEye.y-xy*xEye.y)/det};
+   enabled=true;
+   Gaze candidate;
+   for(int i=0;i<9;i++)candidate.samples[i]=correct(dots[i].eye,dots[i].pose);
+   if(candidate.fit()){g=candidate;return true;}
+   enabled=false;return g.fit();
+ }
+};
+
 // Advance only while the camera supplies usable, consecutive frames.
 struct TargetCapture {
  static constexpr double settle=2, hold=1.5, timeout=18, feedback=.65;
